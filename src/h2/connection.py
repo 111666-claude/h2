@@ -39,6 +39,7 @@ from .events import (
     PingAckReceived,
     PingReceived,
     PriorityUpdated,
+    PriorityUpdateReceived,
     RemoteSettingsChanged,
     RequestReceived,
     ResponseReceived,
@@ -50,6 +51,7 @@ from .events import (
 from .exceptions import (
     DenialOfServiceError,
     FlowControlError,
+    FrameDataMissingError,
     FrameTooLargeError,
     NoAvailableStreamIDError,
     NoSuchStreamError,
@@ -106,6 +108,11 @@ class ConnectionInputs(Enum):
 class AllowedStreamIDs(IntEnum):
     EVEN = 0
     ODD = 1
+
+
+#: The frame type of the RFC 9218 PRIORITY_UPDATE frame. hyperframe does not
+#: natively understand this frame, so it arrives as an ExtensionFrame.
+_PRIORITY_UPDATE_FRAME_TYPE = 0x10
 
 
 class H2ConnectionStateMachine:
@@ -1976,11 +1983,53 @@ class H2Connection:
         RFC 7540 § 5.5 says that we MUST ignore unknown frame types: so we
         do. We do notify the user that we received one, however.
         """
+        if frame.type == _PRIORITY_UPDATE_FRAME_TYPE:
+            return self._receive_priority_update_frame(frame)
+
         # All we do here is log.
         self.config.logger.debug(
             "Received unknown extension frame (ID %d)", frame.stream_id,
         )
         event = UnknownFrameReceived(frame=frame)
+        return [], [event]
+
+    def _receive_priority_update_frame(self, frame: ExtensionFrame) -> tuple[list[Frame], list[Event]]:
+        """
+        We have received an RFC 9218 PRIORITY_UPDATE frame. These frames are
+        sent by clients to signal reprioritization of a stream, and may
+        reference streams that have not been opened yet.
+
+        The frame payload is a 31-bit prioritized stream ID followed by a
+        raw ASCII Priority Field Value, which we do not parse.
+        """
+        # RFC 9218 § 5: PRIORITY_UPDATE is only sent by clients. A server
+        # sending one is a connection error of type PROTOCOL_ERROR.
+        if self.config.client_side:
+            msg = "Servers MUST NOT send PRIORITY_UPDATE frames."
+            raise ProtocolError(msg)
+
+        # RFC 9218 § 4: the frame MUST be sent on stream 0.
+        if frame.stream_id != 0:
+            msg = f"PRIORITY_UPDATE frame received on stream {frame.stream_id}, must be stream 0."
+            raise ProtocolError(msg)
+
+        # RFC 9218 § 4: a frame shorter than 4 bytes is a connection error
+        # of type FRAME_SIZE_ERROR.
+        if frame.body_len < 4:
+            msg = f"PRIORITY_UPDATE frame too short: {frame.body_len} bytes."
+            raise FrameDataMissingError(msg)
+
+        prioritized_stream_id = int.from_bytes(frame.body[:4], "big") & 0x7FFFFFFF
+
+        # RFC 9218 § 4: a prioritized stream ID of 0 is a connection error
+        # of type PROTOCOL_ERROR.
+        if prioritized_stream_id == 0:
+            msg = "PRIORITY_UPDATE frame with prioritized stream ID 0."
+            raise ProtocolError(msg)
+
+        event = PriorityUpdateReceived()
+        event.stream_id = prioritized_stream_id
+        event.value = frame.body[4:]
         return [], [event]
 
     def _local_settings_acked(self) -> dict[SettingCodes | int, ChangedSetting]:

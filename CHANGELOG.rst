@@ -11,6 +11,10 @@ dev
 **API Changes (Backward Compatible)**
 
 - Support for Python 3.15 has been added.
+- RFC 9218 PRIORITY_UPDATE frames (frame type ``0x10``) received by servers now
+  emit a new ``PriorityUpdateReceived`` event carrying the prioritized stream ID
+  and the raw ASCII Priority Field Value, instead of being reported as unknown
+  extension frames.
 
 **Bugfixes**
 

@@ -559,6 +559,42 @@ class PriorityUpdated(Event):
         )
 
 
+class PriorityUpdateReceived(Event):
+    """
+    The PriorityUpdateReceived event is fired when the remote peer sends an
+    `RFC 9218 <https://tools.ietf.org/html/rfc9218>`_ PRIORITY_UPDATE frame
+    (frame type ``0x10``). This frame carries a reprioritization signal for
+    a stream, expressed as an HTTP Priority Field Value.
+
+    The frame may refer to a stream that has not been opened yet: the
+    prioritized stream ID is not validated against the set of currently
+    open streams.
+
+    h2 does not parse the Priority Field Value: it is exposed to the user
+    in its raw ASCII form. This event is purely advisory, and does not need
+    to be acted on.
+
+    This event can only be fired on the server end of a connection.
+
+    .. versionadded:: 4.5.0
+    """
+
+    def __init__(self) -> None:
+        #: The ID of the stream whose priority is being updated (the
+        #: "Prioritized Stream ID" from the frame). This stream may not have
+        #: been opened yet.
+        self.stream_id: int | None = None
+
+        #: The raw ASCII Priority Field Value carried by the frame, as bytes.
+        self.value: bytes | None = None
+
+    def __repr__(self) -> str:
+        return (
+            f"<PriorityUpdateReceived stream_id:{self.stream_id}, "
+            f"value:{self.value!r}>"
+        )
+
+
 class ConnectionTerminated(Event):
     """
     The ConnectionTerminated event is fired when a connection is torn down by
