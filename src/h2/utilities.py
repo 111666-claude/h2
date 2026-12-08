@@ -106,6 +106,28 @@ def extract_method_header(headers: Iterable[Header]) -> bytes | None:
     return None
 
 
+def is_extended_connect_request(headers: Iterable[HeaderWeaklyTyped]) -> bool:
+    """
+    Checks whether a header block is an RFC 8441 extended CONNECT request:
+    that is, a CONNECT request bearing a ``:protocol`` pseudo-header field.
+
+    Works on both byte and text header names/values.
+
+    :param headers: The HTTP/2 headers.
+    :returns: A boolean indicating if this is an extended CONNECT request.
+    """
+    method = None
+    has_protocol = False
+
+    for name, value in headers:
+        if name in (b":method", ":method"):
+            method = value
+        elif name in (b":protocol", ":protocol"):
+            has_protocol = True
+
+    return has_protocol and method in (b"CONNECT", "CONNECT")
+
+
 def is_informational_response(headers: Iterable[Header]) -> bool:
     """
     Searches headers list for a :status header to confirm that a given

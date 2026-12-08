@@ -84,6 +84,12 @@ def test_extended_connect_requires_regular_tuple_and_send_headers_ok() -> None:
         (":authority", "ws.example.com"),
     ]
     conn = _new_conn()
+    # RFC 8441: extended CONNECT requires the peer's
+    # SETTINGS_ENABLE_CONNECT_PROTOCOL=1 first.
+    # settings frame: length=6, type=4, flags=0, stream=0, id=0x08 value=1
+    conn.receive_data(
+        b"\x00\x00\x06\x04\x00\x00\x00\x00\x00\x00\x08\x00\x00\x00\x01"
+    )
     # should not raise
     conn.send_headers(3, hdrs_str, end_stream=True)
 

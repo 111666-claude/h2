@@ -261,6 +261,18 @@ class Settings(MutableMapping[SettingCodes | int, int]):
     def enable_connect_protocol(self, value: int) -> None:
         self[SettingCodes.ENABLE_CONNECT_PROTOCOL] = value
 
+    @property
+    def enable_connect_protocol_sent(self) -> bool:
+        """
+        Whether :data:`ENABLE_CONNECT_PROTOCOL
+        <h2.settings.SettingCodes.ENABLE_CONNECT_PROTOCOL>` has been set to
+        1, including values that have been sent but not yet acknowledged by
+        the peer. RFC 8441 § 3 forbids retracting the setting once sent, so
+        a pending value of 1 is as good as an acknowledged one.
+        """
+        pending = self._settings.get(SettingCodes.ENABLE_CONNECT_PROTOCOL)
+        return pending is not None and 1 in pending
+
     # Implement the MutableMapping API.
     def __getitem__(self, key: SettingCodes | int) -> int:
         val = self._settings[key][0]
@@ -286,6 +298,17 @@ class Settings(MutableMapping[SettingCodes | int, int]):
         except KeyError:
             items = collections.deque([None])  # type: ignore
             self._settings[key] = items
+
+        if (key == SettingCodes.ENABLE_CONNECT_PROTOCOL and
+                value == 0 and 1 in items):
+            # RFC 8441 § 3: once SETTINGS_ENABLE_CONNECT_PROTOCOL has been
+            # sent with a value of 1, it MUST NOT be reset to 0. This applies
+            # equally to values we send and to values received from a peer.
+            msg = f"Setting {key} cannot be reset to 0 once set to 1"
+            raise InvalidSettingsValueError(
+                msg,
+                error_code=ErrorCodes.PROTOCOL_ERROR,
+            )
 
         items.append(value)
 

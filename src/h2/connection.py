@@ -43,6 +43,7 @@ from .events import (
     RequestReceived,
     ResponseReceived,
     SettingsAcknowledged,
+    StreamReset,
     TrailersReceived,
     UnknownFrameReceived,
     WindowUpdated,
@@ -61,8 +62,12 @@ from .exceptions import (
 )
 from .frame_buffer import FrameBuffer
 from .settings import ChangedSetting, SettingCodes, Settings
-from .stream import H2Stream, StreamClosedBy
-from .utilities import SizeLimitDict, guard_increment_window
+from .stream import H2Stream, StreamClosedBy, StreamInputs
+from .utilities import (
+    SizeLimitDict,
+    guard_increment_window,
+    is_extended_connect_request,
+)
 from .windows import WindowManager
 
 if TYPE_CHECKING:  # pragma: no cover
@@ -799,6 +804,20 @@ class H2Connection:
             if (value + 1) > max_open_streams:
                 msg = f"Max outbound streams is {max_open_streams}, {value} open"
                 raise TooManyStreamsError(msg)
+
+        if self.config.client_side:
+            # Materialize the headers so we can inspect them before sending.
+            headers = list(headers)
+            if (is_extended_connect_request(headers) and
+                    not self.remote_settings.enable_connect_protocol):
+                # RFC 8441 § 3: a client MUST NOT send an extended CONNECT
+                # request until the server has sent
+                # SETTINGS_ENABLE_CONNECT_PROTOCOL with the value 1.
+                msg = (
+                    "Cannot send extended CONNECT request: peer has not "
+                    "sent SETTINGS_ENABLE_CONNECT_PROTOCOL=1"
+                )
+                raise ProtocolError(msg)
 
         self.state_machine.process_input(ConnectionInputs.SEND_HEADERS)
         stream = self._get_or_create_stream(
@@ -1613,6 +1632,30 @@ class H2Connection:
         events = self.state_machine.process_input(
             ConnectionInputs.RECV_HEADERS,
         )
+
+        if (not self.config.client_side and
+                frame.stream_id not in self.streams and
+                not self.local_settings.enable_connect_protocol_sent and
+                is_extended_connect_request(headers)):
+            # RFC 8441 § 4: a server that has not sent
+            # SETTINGS_ENABLE_CONNECT_PROTOCOL with the value 1 MUST treat an
+            # extended CONNECT request as malformed. Malformed requests are
+            # stream errors of type PROTOCOL_ERROR (RFC 9113 § 8.1.1), so
+            # reset the stream without emitting a RequestReceived event.
+            stream = self._get_or_create_stream(
+                frame.stream_id, AllowedStreamIDs(not self.config.client_side),
+            )
+            # Open the stream in the state machine (discarding the request
+            # event it produces) so that the reset transition is valid.
+            stream.state_machine.process_input(StreamInputs.RECV_HEADERS)
+            frames = stream.reset_stream(ErrorCodes.PROTOCOL_ERROR)
+            events.append(StreamReset(
+                stream_id=frame.stream_id,
+                error_code=ErrorCodes.PROTOCOL_ERROR,
+                remote_reset=False,
+            ))
+            return frames, events
+
         stream = self._get_or_create_stream(
             frame.stream_id, AllowedStreamIDs(not self.config.client_side),
         )

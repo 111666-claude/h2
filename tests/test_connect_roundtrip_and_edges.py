@@ -8,6 +8,7 @@ import pytest
 from h2.config import H2Configuration
 from h2.connection import H2Connection
 from h2.events import RequestReceived
+from h2.settings import SettingCodes
 from h2.utilities import HeaderValidationFlags, validate_outbound_headers
 
 
@@ -98,6 +99,11 @@ def test_roundtrip_extended_connect_websocket_ok() -> None:
     client = _new_conn(True)
     server = _new_conn(False)
     _shake(client, server)
+
+    # RFC 8441: the server must advertise SETTINGS_ENABLE_CONNECT_PROTOCOL=1
+    # before the client may send an extended CONNECT.
+    server.update_settings({SettingCodes.ENABLE_CONNECT_PROTOCOL: 1})
+    _xfer_once(server, client)
 
     # extended CONNECT for WebSocket (RFC 8441 §4)
     hdrs = [
